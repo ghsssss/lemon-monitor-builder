@@ -106,3 +106,32 @@ jobs:
         with:
           name: LemonMonitor-${{ github.event.inputs.ref || github.ref_name }}
           path: artifacts/LemonMonitor-unsigned.zip
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: LemonMonitor-${{ github.event.inputs.ref || github.ref_name }}
+          path: dist
+
+      - name: Publish to Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          DATE=$(date +%Y-%m-%d)
+          REF="${{ github.event.inputs.ref || github.ref_name }}"
+          # 覆盖更新 latest 发行版，始终指向最新一次成功构建
+          gh release delete latest --repo "${{ github.repository }}" --yes --cleanup-tag 2>/dev/null || true
+          gh release create latest \
+            --repo "${{ github.repository }}" \
+            --title "LemonMonitor (lemon-cleaner@$REF, $DATE)" \
+            --notes "从 [Tencent/lemon-cleaner@$REF](https://github.com/Tencent/lemon-cleaner/tree/$REF) 源码单独编译的状态栏监控组件 LemonMonitor.app（未签名）。
+
+构建时间: $DATE (UTC)
+安装: 解压后 xattr -cr LemonMonitor.app 去除隔离属性，再拖入 Applications 目录打开。" \
+            dist/LemonMonitor-unsigned.zip
