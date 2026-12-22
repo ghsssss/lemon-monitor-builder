@@ -11,15 +11,56 @@ on:
     branches:
       - main
   schedule:
-    # 每天 UTC 02:30 = 北京时间 10:30，macOS runner 低峰期自动构建一次
+    # 定时多次尝试，成功一次后当天后续自动跳过（北京时间 10:30 / 11:30 / 12:30）
     - cron: "30 2 * * *"
+    - cron: "30 3 * * *"
+    - cron: "30 4 * * *"
 
 concurrency:
   group: build-lemon-monitor
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
+  check:
+    # 低成本 Linux runner，秒分配，用于判断是否需要构建
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.gate.outputs.should_build }}
+    steps:
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "手动或 push 触发，直接构建"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # 定时触发：查最近一次成功构建，24 小时内成功过则跳过
+          LAST_SUCCESS=$(gh run list \
+            --repo "${{ github.repository }}" \
+            --workflow build-lemon-monitor.yml \
+            --status success \
+            --limit 1 \
+            --json createdAt \
+            --jq '.[0].createdAt // ""')
+          echo "最近一次成功构建: $LAST_SUCCESS"
+          if [ -n "$LAST_SUCCESS" ]; then
+            TS=$(date -d "$LAST_SUCCESS" +%s)
+            NOW=$(date +%s)
+            DIFF_H=$(( (NOW - TS) / 3600 ))
+            if [ "$DIFF_H" -lt 24 ]; then
+              echo "最近 ${DIFF_H} 小时前已成功构建，本次跳过"
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "尚未有近期成功构建，继续尝试"
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
     runs-on: macos-latest
     steps:
       - name: Checkout this repo
