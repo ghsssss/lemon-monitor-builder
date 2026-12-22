@@ -1,0 +1,60 @@
+name: Build LemonMonitor
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "lemon-cleaner 的分支或 tag（如 master / v5.1.16）"
+        required: false
+        default: "master"
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout this repo
+        uses: actions/checkout@v4
+
+      - name: Clone lemon-cleaner source
+        run: |
+          REF="${{ github.event.inputs.ref || 'master' }}"
+          echo "使用版本: $REF"
+          git clone --depth 1 --branch "$REF" https://github.com/Tencent/lemon-cleaner.git
+
+      - name: Show available schemes
+        working-directory: lemon-cleaner
+        run: xcodebuild -list -workspace Lemon.xcworkspace || xcodebuild -list -project Tools/LemonMonitor/LemonMonitor.xcodeproj
+
+      - name: Install CocoaPods dependencies
+        working-directory: lemon-cleaner
+        run: pod install --repo-update
+
+      - name: Build LemonMonitor
+        working-directory: lemon-cleaner
+        run: |
+          xcodebuild \
+            -workspace Lemon.xcworkspace \
+            -scheme LemonMonitor \
+            -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Collect app bundle
+        run: |
+          APP_PATH=$(find lemon-cleaner/build/Build/Products -name "LemonMonitor.app" -maxdepth 3 | head -n 1)
+          echo "找到: $APP_PATH"
+          cd "$(dirname "$APP_PATH")"
+          zip -qry LemonMonitor.zip "$(basename "$APP_PATH")"
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
+          cp LemonMonitor.zip "$GITHUB_WORKSPACE/artifacts/LemonMonitor-unsigned.zip"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LemonMonitor-${{ github.event.inputs.ref || github.ref_name }}
+          path: artifacts/LemonMonitor-unsigned.zip
